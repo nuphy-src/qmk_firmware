@@ -7,13 +7,11 @@
 #include "timer.h"
 #include "battery_report.h"
 
-// Minimum time between sends triggered by a battery level change.
-#ifndef BATTERY_REPORT_CHANGE_INTERVAL_MS
-#    define BATTERY_REPORT_CHANGE_INTERVAL_MS 60000
+// Send the level this often while awake. Reports are not acknowledged, so one can get lost,
+// and a reader started later still needs the level.
+#ifndef BATTERY_REPORT_INTERVAL_MS
+#    define BATTERY_REPORT_INTERVAL_MS 60000
 #endif
-
-// Resend an unchanged level this often, so a reader started later still gets it.
-#define BATTERY_REPORT_REFRESH_MS 300000
 
 // Minimum time between sends triggered by a request (key press, reconnect).
 #ifndef BATTERY_REPORT_REQUEST_INTERVAL_MS
@@ -38,7 +36,6 @@ void uart_send_report(uint8_t report_type, uint8_t *report_buf, uint8_t report_s
 
 static bool     pending       = true;
 static bool     was_connected = false;
-static uint16_t last_sent     = 0;
 static uint32_t last_send_time;
 static uint32_t connect_time;
 static bool     reported_charging = false;
@@ -83,7 +80,8 @@ static void send_consumer_usage(uint16_t usage) {
 }
 
 void battery_report_task(void) {
-    bool connected = (dev_info.link_mode == LINK_RF_24) && (dev_info.rf_state == RF_CONNECT);
+    // Waking up counts as a new connection, so the radio module has time to restart before the report.
+    bool connected = (dev_info.link_mode == LINK_RF_24) && (dev_info.rf_state == RF_CONNECT) && !f_goto_sleep && !f_wakeup_prepare;
 
     if (!connected) {
         was_connected = false;
@@ -99,24 +97,18 @@ void battery_report_task(void) {
 
     track_charger();
 
-    // Never send while asleep or waking up, and never cut a held media key.
-    if (f_goto_sleep || f_wakeup_prepare) return;
     if (timer_elapsed32(connect_time) < BATTERY_REPORT_SETTLE_MS) return;
+    // Never cut a held media key.
     if (host_last_consumer_usage() != 0) return;
 
     uint16_t value = battery_report_value();
     uint32_t since = timer_elapsed32(last_send_time);
 
-    if (pending) {
-        if (last_sent != 0 && since < BATTERY_REPORT_REQUEST_INTERVAL_MS) return;
-    } else {
-        if (since < (value == last_sent ? BATTERY_REPORT_REFRESH_MS : BATTERY_REPORT_CHANGE_INTERVAL_MS)) return;
-    }
+    if (since < (pending ? BATTERY_REPORT_REQUEST_INTERVAL_MS : BATTERY_REPORT_INTERVAL_MS)) return;
 
     send_consumer_usage(value);
     send_consumer_usage(0);
 
     pending        = false;
-    last_sent      = value;
     last_send_time = timer_read32();
 }
