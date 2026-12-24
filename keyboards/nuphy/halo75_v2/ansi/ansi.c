@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "ansi.h"
 #include "usb_main.h"
 #include "rf_driver.h"
+#include "battery_report.h"
 
 
 user_config_t user_config;  
@@ -646,6 +647,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
         case BAT_SHOW:
             if (record->event.pressed) {
                 f_bat_hold = !f_bat_hold;
+                battery_report_request();
             }
             return false;
 
@@ -787,6 +789,8 @@ void housekeeping_task_kb(void)
     dial_sw_scan();
 
     m_side_led_show();
+
+    battery_report_task();
 
     Sleep_Handle();
 
